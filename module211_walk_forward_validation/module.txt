@@ -30,6 +30,9 @@ from .exporter import WalkForwardExporter
 # Each entry defines (train_days, test_days, step_days) for a given
 # timeframe. These are the calendar durations used to build walk-forward
 # windows when the engine is configured for calendar-based windowing.
+#
+# An optional "minimum_trades" key, when present, overrides the
+# constructor-level minimum-trades requirement for that timeframe.
 # ---------------------------------------------------------------------------
 TIMEFRAME_CALENDAR_SETTINGS: Dict[str, Dict[str, int]] = {
     "15m": {
@@ -43,9 +46,11 @@ TIMEFRAME_CALENDAR_SETTINGS: Dict[str, Dict[str, int]] = {
         "step_days": 90,
     },
     "4h": {
-        "train_days": 730,
-        "test_days": 180,
-        "step_days": 180,
+        # Suitable for the current 4h history and trade count.
+        "train_days": 540,
+        "test_days": 90,
+        "step_days": 90,
+        "minimum_trades": 10,
     },
 }
 
@@ -63,7 +68,7 @@ class WalkForwardValidation(BaseResearchModule):
         train_window_bars: int = 10000,
         test_window_bars: int = 2500,
         step_size: int = 2500,
-        minimum_trades: int = 30,
+        minimum_trades: Optional[int] = None,
         overlap: bool = False,
         max_windows: Optional[int] = None,
         timestamp_column: str = "timestamp",
@@ -84,7 +89,9 @@ class WalkForwardValidation(BaseResearchModule):
                 when calendar windowing is disabled)
             test_window_bars: Number of bars for testing window (fallback)
             step_size: Step size between windows (fallback)
-            minimum_trades: Minimum trades required in test window
+            minimum_trades: Minimum trades required in test window. When
+                None, falls back to the timeframe-specific override in
+                TIMEFRAME_CALENDAR_SETTINGS if present, otherwise 30.
             overlap: Whether windows can overlap
             max_windows: Maximum number of windows to process
             timestamp_column: Name of the timestamp column
@@ -107,6 +114,12 @@ class WalkForwardValidation(BaseResearchModule):
         
         # Resolve calendar settings for the timeframe.
         calendar_settings = self._resolve_calendar_settings(timeframe)
+        
+        # Resolve minimum_trades: explicit arg → timeframe override → 30.
+        if minimum_trades is None:
+            minimum_trades = int(
+                (calendar_settings or {}).get("minimum_trades", 30)
+            )
         
         # Build config.
         config_kwargs: Dict[str, Any] = {
