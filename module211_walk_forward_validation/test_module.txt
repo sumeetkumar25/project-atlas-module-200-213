@@ -51,6 +51,12 @@ def create_test_trade_log(n=1000, seed=42):
     commissions = np.random.uniform(0.01, 0.05, n)
     slippages = np.random.uniform(0.001, 0.01, n)
 
+    # Canonical executed net P&L in USD: gross P&L minus commissions.
+    # Module 211's engine consumes this column directly rather than
+    # reconstructing P&L from price * executed_size (which would be
+    # wrong because executed_size is in contract lots, not BTC).
+    net_pnl_usd = pnl - commissions
+
     trade_log = pd.DataFrame({
         'trade_id': range(n),
         'entry_time': timestamps,
@@ -61,6 +67,7 @@ def create_test_trade_log(n=1000, seed=42):
         'executed_size': sizes,
         'total_commission': commissions,
         'total_slippage': slippages,
+        'net_pnl_usd': net_pnl_usd,
         'holding_bars': np.random.randint(1, 20, n)
     })
 
