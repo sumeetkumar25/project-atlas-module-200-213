@@ -103,28 +103,36 @@ class MonteCarloEngine:
         ).reset_index(drop=True)
 
     def compute_returns(self, shuffled_trades: pd.DataFrame) -> pd.Series:
-        """
-        Compute returns from shuffled trades.
-        
-        Uses net_pnl or realized_pnl from Module 210.
-        """
-        # Try to find the PnL column
-        if 'net_pnl' in shuffled_trades.columns:
-            returns = shuffled_trades['net_pnl']
-        elif 'realized_pnl' in shuffled_trades.columns:
-            returns = shuffled_trades['realized_pnl']
-        elif 'total_pnl' in shuffled_trades.columns:
-            returns = shuffled_trades['total_pnl']
-        else:
-            # Compute from trade data if available
-            if 'exit_price' in shuffled_trades.columns and 'entry_price' in shuffled_trades.columns:
-                pnl = (shuffled_trades['exit_price'] - shuffled_trades['entry_price']) * shuffled_trades['executed_size']
-                direction_multiplier = shuffled_trades['direction'].map({'LONG': 1, 'SHORT': -1})
-                returns = pnl * direction_multiplier
-            else:
-                raise ValueError("No PnL column found in trade log")
-        
-        return returns
+        """Return the canonical executed net PnL in USD."""
+
+        if "net_pnl_usd" in shuffled_trades.columns:
+            return pd.to_numeric(
+                shuffled_trades["net_pnl_usd"],
+                errors="raise",
+            )
+
+        if "net_pnl" in shuffled_trades.columns:
+            return pd.to_numeric(
+                shuffled_trades["net_pnl"],
+                errors="raise",
+            )
+
+        if "realized_pnl" in shuffled_trades.columns:
+            return pd.to_numeric(
+                shuffled_trades["realized_pnl"],
+                errors="raise",
+            )
+
+        if "total_pnl" in shuffled_trades.columns:
+            return pd.to_numeric(
+                shuffled_trades["total_pnl"],
+                errors="raise",
+            )
+
+        raise ValueError(
+            "Trade log must contain net_pnl_usd, net_pnl, "
+            "realized_pnl, or total_pnl."
+        )
 
     def compute_equity_curve(self, returns: pd.Series) -> pd.DataFrame:
         """Build equity curve from returns."""
