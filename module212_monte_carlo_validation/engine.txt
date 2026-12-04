@@ -89,45 +89,44 @@ class MonteCarloEngine:
         
         return df
 
-    def shuffle_trades(self, trade_log: pd.DataFrame) -> pd.DataFrame:
-        """
-        Shuffle trades for Monte Carlo simulation.
-        
-        If bootstrap=False: Random permutation (no replacement)
-        If bootstrap=True: Sampling with replacement
-        """
+    def shuffle_trades(
+        self,
+        trade_log: pd.DataFrame,
+        simulation_id: int = 0,
+    ) -> pd.DataFrame:
+        """Shuffle trades reproducibly for one simulation."""
+
+        seed = None
+        if self.config.random_seed is not None:
+            seed = self.config.random_seed + simulation_id
+
         return trade_log.sample(
             frac=1.0,
             replace=self.config.bootstrap,
-            random_state=None
+            random_state=seed,
         ).reset_index(drop=True)
 
     def compute_returns(self, shuffled_trades: pd.DataFrame) -> pd.Series:
-        """Return the canonical executed net PnL in USD."""
+        """Return canonical executed net PnL in USD."""
 
-        if "net_pnl_usd" in shuffled_trades.columns:
-            return pd.to_numeric(
-                shuffled_trades["net_pnl_usd"],
-                errors="raise",
-            )
+        for column in (
+            "net_pnl_usd",
+            "net_pnl",
+            "realized_pnl",
+            "total_pnl",
+        ):
+            if column in shuffled_trades.columns:
+                values = pd.to_numeric(
+                    shuffled_trades[column],
+                    errors="raise",
+                )
 
-        if "net_pnl" in shuffled_trades.columns:
-            return pd.to_numeric(
-                shuffled_trades["net_pnl"],
-                errors="raise",
-            )
+                if values.isna().any():
+                    raise ValueError(
+                        f"PnL column '{column}' contains NaN values."
+                    )
 
-        if "realized_pnl" in shuffled_trades.columns:
-            return pd.to_numeric(
-                shuffled_trades["realized_pnl"],
-                errors="raise",
-            )
-
-        if "total_pnl" in shuffled_trades.columns:
-            return pd.to_numeric(
-                shuffled_trades["total_pnl"],
-                errors="raise",
-            )
+                return values.astype(float)
 
         raise ValueError(
             "Trade log must contain net_pnl_usd, net_pnl, "
@@ -151,21 +150,30 @@ class MonteCarloEngine:
         
         return equity_curve
 
-    def compute_drawdown(self, equity_curve: pd.DataFrame) -> Tuple[float, pd.Series]:
-        """Compute maximum drawdown and drawdown series."""
-        equity = equity_curve['equity']
-        running_max = equity.expanding().max()
-        drawdown = (equity - running_max)
-        max_drawdown = abs(drawdown.min())
-        return max_drawdown, drawdown
+    def compute_drawdown(
+        self,
+        equity_curve: pd.DataFrame,
+    ) -> Tuple[float, pd.Series]:
+        """Compute percentage drawdown."""
+
+        equity = equity_curve["equity"].astype(float)
+        running_max = equity.cummax()
+
+        drawdown_pct = ((equity / running_max) - 1.0) * 100.0
+        max_drawdown_pct = abs(float(drawdown_pct.min()))
+
+        return max_drawdown_pct, drawdown_pct
 
     def compute_sharpe_ratio(self, returns: pd.Series) -> float:
-        """Compute annualized Sharpe ratio."""
-        if returns.std() > 0:
-            sharpe = (returns.mean() / returns.std()) * np.sqrt(252)
-        else:
-            sharpe = 0.0
-        return sharpe
+        """Compute descriptive per-trade Sharpe-like ratio."""
+
+        values = pd.to_numeric(returns, errors="coerce").dropna()
+        std = values.std()
+
+        if len(values) < 2 or std <= 0 or not np.isfinite(std):
+            return 0.0
+
+        return float(values.mean() / std)
 
     def compute_profit_factor(self, returns: pd.Series) -> float:
         """Compute profit factor."""
@@ -199,7 +207,10 @@ class MonteCarloEngine:
             SimulationResult with all metrics
         """
         # Shuffle trades
-        shuffled = self.shuffle_trades(trade_log)
+        shuffled = self.shuffle_trades(
+            trade_log,
+            simulation_id=simulation_id,
+        )
         
         # Compute returns
         returns = self.compute_returns(shuffled)
