@@ -318,49 +318,38 @@ class WalkForwardEngine:
         if n_test < self.config.minimum_trades:
             return None
 
-        # Test-period P&L, using actual execution prices.
-        entry_price = pd.to_numeric(
-            test_trades["entry_price"], errors="raise"
+        # Use Module 210 canonical executed P&L.
+        # Do not reconstruct P&L from price * executed_size because
+        # executed_size is in contract lots, not BTC quantity.
+        pnl_column = next(
+            (
+                column
+                for column in (
+                    "net_pnl_usd",
+                    "net_pnl",
+                    "realized_pnl",
+                    "total_pnl",
+                )
+                if column in test_trades.columns
+            ),
+            None,
         )
-        exit_price = pd.to_numeric(
-            test_trades["exit_price"], errors="raise"
-        )
-        executed_size = pd.to_numeric(
-            test_trades["executed_size"], errors="raise"
-        )
-        direction_multiplier = (
-            test_trades["direction"]
-            .astype(str)
-            .str.upper()
-            .map({"LONG": 1.0, "SHORT": -1.0})
-        )
-        if direction_multiplier.isna().any():
+
+        if pnl_column is None:
             raise ValueError(
-                "Trade log contains an unsupported direction."
+                "Trade log must contain canonical P&L: "
+                "net_pnl_usd, net_pnl, realized_pnl, or total_pnl."
             )
-        if "total_commission" not in test_trades.columns:
+
+        test_pnl = pd.to_numeric(
+            test_trades[pnl_column],
+            errors="raise",
+        ).astype(float)
+
+        if test_pnl.isna().any() or not np.isfinite(test_pnl).all():
             raise ValueError(
-                "Trade log is missing total_commission; "
-                "net P&L cannot be calculated."
+                f"Trade log P&L column '{pnl_column}' contains invalid values."
             )
-        commission = pd.to_numeric(
-            test_trades["total_commission"], errors="raise"
-        )
-        if (
-            commission.isna().any()
-            or (commission < 0).any()
-        ):
-            raise ValueError(
-                "Trade log contains invalid commission values."
-            )
-        test_pnl = (
-            (exit_price - entry_price)
-            * executed_size
-            * direction_multiplier
-        )
-        # Execution prices already include slippage.
-        # Subtract commission once to obtain net P&L.
-        test_pnl = test_pnl - commission
 
         # Net profit
         net_profit = test_pnl.sum()
@@ -381,11 +370,19 @@ class WalkForwardEngine:
         else:
             sharpe_ratio = 0.0
 
-        # Max drawdown
+        # Max drawdown — computed on the equity curve so the first
+        # losing trade correctly registers as a drawdown from the
+        # initial-capital peak, rather than zero.
         cumulative_pnl = test_pnl.cumsum()
-        running_max = cumulative_pnl.expanding().max()
-        drawdown = (cumulative_pnl - running_max) / initial_capital * 100
-        max_drawdown = abs(drawdown.min()) if not drawdown.empty else 0.0
+        equity = initial_capital + cumulative_pnl
+        running_max = equity.cummax()
+
+        drawdown = ((equity / running_max) - 1.0) * 100.0
+        max_drawdown = (
+            abs(float(drawdown.min()))
+            if not drawdown.empty
+            else 0.0
+        )
 
         # Profit factor
         gross_profit = test_pnl[test_pnl > 0].sum()
@@ -399,11 +396,15 @@ class WalkForwardEngine:
         total_commission = test_trades['total_commission'].sum() if 'total_commission' in test_trades.columns else 0.0
         total_slippage = test_trades['total_slippage'].sum() if 'total_slippage' in test_trades.columns else 0.0
 
-        # Equity curve for test period
+        # Equity curve for test period.
+        #
+        # `equity` and `running_max` are already expressed in dollars
+        # after the drawdown fix above, so they are used directly here
+        # — no additional `+ initial_capital` offset is required.
         equity_curve = pd.DataFrame({
             'timestamp': test_trades[self.exit_time_column],
-            'equity': cumulative_pnl + initial_capital,
-            'peak': running_max + initial_capital,
+            'equity': equity,
+            'peak': running_max,
             'drawdown': drawdown,
             'window_id': window_id
         })
